@@ -19,7 +19,6 @@ const llm = { apiKey: '' };
 const store = new LiveSessionStore();
 let ready = false, restoring = false, timer, logs = [], probe, account, saveQueue = Promise.resolve();
 let issueId = new URLSearchParams(location.search).get('issue') || '', synchronizer, cloudTimer, cloudQueue = Promise.resolve();
-const DRIVE_POLL_INTERVAL_MS = 300000; // 5分
 const VISIBILITY_REFRESH_COOLDOWN_MS = 15000;
 let editVersion = 0, savedEditVersion = 0, issueUpdatedAt = '', editorBaseContent = '', reconciling = false, reconciliationPromise, lastReconciledAt = 0;
 const flowCanvas = new LiveFlowCanvas($('live-flow-svg'), {
@@ -390,9 +389,6 @@ async function boot() {
   }
   catch (error) { if (!account.signedIn) synchronizer.accountChanged(); renderSyncStatus(); tell(error.message); }
   finally { accountRestart.enable(); if (!accountRestart.pending) $('live-page').inert = false; }
-  setInterval(() => {
-    if (document.visibilityState === 'visible' && !liveRunning() && canAutoSync()) reconcileDrive().catch(error => { if (!error.cancelled) tell(error.message); });
-  }, DRIVE_POLL_INTERVAL_MS);
 }
 
 boot().catch(() => tell('画面の初期化に失敗しました。再読み込みしてください。'));

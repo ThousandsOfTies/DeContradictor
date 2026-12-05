@@ -14,8 +14,10 @@ const accountRestart = new LiveAccountRestart(() => {
   location.replace(new URL('./', location.href).href);
 }, error => { $('home-drive-status').textContent = error.message; });
 let account, synchronizer, renderTimer, refreshPromise, conflictIssueId = '', resolving = false;
+const DRIVE_POLL_INTERVAL_MS = 300000; // 5分
+const VISIBILITY_REFRESH_COOLDOWN_MS = 15000;
 let deleteTarget = null, deleting = false;
-let pollTimer;
+let pollTimer, lastDriveRefreshAt = 0;
 const preferences = new CommonSettings({ account: () => account, blocked: () => !!accountRestart.pending,
   onSyncChange: () => { synchronizer?.accountChanged(); updateAutoSync(); scheduleRender(); if (canAutoSync()) refreshDrive(); } });
 const canAutoSync = () => account?.signedIn && account.hasDrive && preferences.autoSyncEnabled && navigator.onLine !== false && !accountRestart.pending;
@@ -24,7 +26,7 @@ function updateAutoSync() {
   const enabled = !!canAutoSync();
   $('home-drive-refresh').disabled = !enabled;
   if (account?.signedIn && !preferences.autoSyncEnabled) $('home-drive-status').textContent = '自動同期を停止しています。ローカル保存は継続します。TOPの「共通設定」で再開できます。';
-  if (enabled) pollTimer = setInterval(() => { if (document.visibilityState === 'visible' && !deleting && !resolving) refreshDrive(); }, 30000);
+  if (enabled) pollTimer = setInterval(() => { if (document.visibilityState === 'visible' && !deleting && !resolving) refreshDrive(); }, DRIVE_POLL_INTERVAL_MS);
 }
 const issueUrl = id => {
   const url = new URL('live.html', location.href);
@@ -84,6 +86,7 @@ function refreshDrive() {
     $('home-drive-status').textContent = 'Driveの課題を取得して、ローカルと照合しています…';
     try {
       const result = await synchronizer.refreshAll({ registerLocal: true, automatic: true });
+      lastDriveRefreshAt = Date.now();
       await renderIssues();
       const notices = ['Driveとの照合が完了しました。'];
       if (result.registered) notices.push('未登録の課題 ' + result.registered + '件をDriveへ登録しました。');
@@ -223,7 +226,9 @@ async function boot() {
   });
   window.addEventListener('online', () => { updateAutoSync(); if (canAutoSync()) refreshDrive(); });
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && canAutoSync()) refreshDrive();
+    if (document.visibilityState === 'visible' && canAutoSync() && Date.now() - lastDriveRefreshAt >= VISIBILITY_REFRESH_COOLDOWN_MS) {
+      refreshDrive();
+    }
   });
   try {
     await account.init(GOOGLE_OAUTH_CLIENT_ID);

@@ -19,7 +19,9 @@ const llm = { apiKey: '' };
 const store = new LiveSessionStore();
 let ready = false, restoring = false, timer, logs = [], probe, account, saveQueue = Promise.resolve();
 let issueId = new URLSearchParams(location.search).get('issue') || '', synchronizer, cloudTimer, cloudQueue = Promise.resolve();
-let editVersion = 0, savedEditVersion = 0, issueUpdatedAt = '', editorBaseContent = '', reconciling = false, reconciliationPromise;
+const DRIVE_POLL_INTERVAL_MS = 300000; // 5分
+const VISIBILITY_REFRESH_COOLDOWN_MS = 15000;
+let editVersion = 0, savedEditVersion = 0, issueUpdatedAt = '', editorBaseContent = '', reconciling = false, reconciliationPromise, lastReconciledAt = 0;
 const flowCanvas = new LiveFlowCanvas($('live-flow-svg'), {
   emptyElement: $('live-flow-empty'), onChange: scheduleDraft,
 });
@@ -152,6 +154,7 @@ function reconcileDrive({ allowLive = false } = {}) {
       await saveDraft();
       clearTimeout(cloudTimer);
       const result = await synchronizer.refreshAll({ registerLocal: true, automatic: true });
+      lastReconciledAt = Date.now();
       driveReady = !result.errors;
       renderSyncStatus();
       scheduleCloudSync();
@@ -174,7 +177,11 @@ window.addEventListener('gemini-live-log', ({ detail }) => {
 });
 window.addEventListener('gemini-live-clear', () => { logs = []; scheduleDraft(); });
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden') saveDraft().catch(() => tell('自動保存に失敗しました。'));
+  if (document.visibilityState === 'hidden') {
+    saveDraft().catch(() => tell('自動保存に失敗しました。'));
+  } else if (document.visibilityState === 'visible' && !liveRunning() && canAutoSync() && Date.now() - lastReconciledAt >= VISIBILITY_REFRESH_COOLDOWN_MS) {
+    reconcileDrive().catch(error => { if (!error.cancelled) tell(error.message); });
+  }
 });
 
 function restore(session) {
@@ -385,7 +392,7 @@ async function boot() {
   finally { accountRestart.enable(); if (!accountRestart.pending) $('live-page').inert = false; }
   setInterval(() => {
     if (document.visibilityState === 'visible' && !liveRunning() && canAutoSync()) reconcileDrive().catch(error => { if (!error.cancelled) tell(error.message); });
-  }, 30000);
+  }, DRIVE_POLL_INTERVAL_MS);
 }
 
 boot().catch(() => tell('画面の初期化に失敗しました。再読み込みしてください。'));
